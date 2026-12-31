@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="450" height="900" viewBox="0 0 450 900">
+<rect width="450" height="900" fill="#05080d"/><rect x="24" y="8" width="402" height="884" rx="40" fill="#0b0f16" stroke="#253244" stroke-width="7"/>
+<g font-family="Arial"><text x="55" y="43" fill="#bbc6d4" font-size="12">05:22</text><text x="344" y="43" fill="#bbc6d4" font-size="11">● ● ▰ 84%</text><text x="55" y="101" fill="#edf2f8" font-size="27" font-weight="bold">WEBsafe</text><text x="57" y="124" fill="#8495aa" font-size="9" letter-spacing="1.7">ДОМАШНЯЯ КАМЕРА</text>
+<rect x="48" y="145" width="354" height="50" rx="9" fill="#4c2029" stroke="#873c47"/><text x="62" y="175" fill="#ffadb1" font-size="11" font-weight="bold">Нет подключения к сети / Wi-Fi</text>
+<rect x="48" y="211" width="354" height="43" rx="9" fill="#111c2a" stroke="#304056"/><text x="62" y="237" fill="#e1ebf5" font-size="12">Ожидание подключения к ПК</text>
+<rect x="48" y="268" width="232" height="44" rx="8" fill="#111c2a" stroke="#304056"/><rect x="290" y="268" width="112" height="44" rx="8" fill="#111c2a" stroke="#304056"/><text x="62" y="295" fill="#9aaabe" font-size="11">IP-адрес ПК</text><text x="302" y="295" fill="#9aaabe" font-size="11">Порт</text>
+<rect x="48" y="321" width="354" height="44" rx="8" fill="#111c2a" stroke="#304056"/><text x="62" y="348" fill="#9aaabe" font-size="11">Токен доступа</text>
+<rect x="48" y="376" width="172" height="43" rx="8" fill="#63d9b0"/><text x="94" y="403" fill="#071911" font-size="11" font-weight="bold">Подключить</text><rect x="230" y="376" width="172" height="43" rx="8" fill="#1a2a3a" stroke="#354961"/><text x="270" y="403" fill="#c8d5e4" font-size="11" font-weight="bold">Сканировать QR</text>
+<rect x="48" y="438" width="354" height="184" rx="12" fill="#152334" stroke="#28394e"/><circle cx="225" cy="527" r="37" fill="none" stroke="#40556c" stroke-width="2"/><circle cx="225" cy="527" r="20" fill="none" stroke="#63d9b0" stroke-width="2"/><circle cx="225" cy="527" r="7" fill="#63d9b0"/><text x="120" y="596" fill="#9babc0" font-size="9" font-weight="bold" letter-spacing="1">ПРЕДПРОСМОТР КАМЕРЫ</text>
+<text x="48" y="650" fill="#8292a7" font-size="9" font-weight="bold" letter-spacing="1.4">КАЧЕСТВО ВИДЕО</text>
+<rect x="48" y="661" width="112" height="39" rx="8" fill="#173b32" stroke="#2b6e59"/><rect x="168" y="661" width="112" height="39" rx="8" fill="#173b32" stroke="#2b6e59"/><rect x="288" y="661" width="114" height="39" rx="8" fill="#173b32" stroke="#2b6e59"/><g fill="#7de0b9" font-size="11" font-weight="bold"><text x="84" y="686">480p</text><text x="204" y="686">720p</text><text x="323" y="686">1080p</text></g>
+<text x="50" y="729" fill="#8ea0b5" font-size="10">MP4 · AAC 128 кбит/с</text><text x="276" y="729" fill="#8ea0b5" font-size="9">СЕГМЕНТ 5 МИН</text>
+<rect x="48" y="747" width="354" height="44" rx="9" fill="#315c51"/><text x="163" y="775" fill="#d5eee5" font-size="11" font-weight="bold">НАЧАТЬ ЗАПИСЬ</text>
+<rect x="48" y="800" width="354" height="42" rx="9" fill="#182637" stroke="#33485d"/><text x="177" y="826" fill="#c5d4e3" font-size="11" font-weight="bold">ЧЁРНЫЙ ЭКРАН</text>
+<circle cx="59" cy="859" r="4" fill="#63d9b0"/><text x="74" y="862" fill="#8ba0b6" font-size="8">Системное уведомление о записи активно</text></g>
+</svg>
