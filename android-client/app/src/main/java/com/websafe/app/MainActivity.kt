@@ -166,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         blackButton = button("Чёрный экран")
         blackButton.setOnClickListener { toggleBlackMode() }
         content.addView(blackButton, params(MATCH, dp(48)))
-        val info = text("Запись: MP4 · AAC 128 кбит/с · 44,1 кГц\nСегменты: $segmentMinutes мин · Буфер до отправки", 10, 125, 143, 160)
+        val info = text("Запись: MP4 · звук AAC · параметры по возможностям устройства\nСегменты: $segmentMinutes мин · Буфер до отправки", 10, 125, 143, 160)
         info.setPadding(0, dp(12), 0, 0)
         content.addView(info)
         mainScroll.addView(content)

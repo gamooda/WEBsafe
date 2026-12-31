@@ -7,10 +7,8 @@ import android.os.Looper
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.video.AudioSpec
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
-import androidx.camera.video.MediaSpec
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -102,12 +100,6 @@ class CameraController(
         val previewUseCase = Preview.Builder().build().also {
             it.setSurfaceProvider(previewView.surfaceProvider)
         }
-        val audioSpec = AudioSpec.builder()
-            .setBitrate(128000)
-            .setSampleRate(44100)
-            .setChannelCount(1)
-            .build()
-        val mediaSpec = MediaSpec.builder().setAudioSpec(audioSpec).build()
         val selectedQuality = when (qualityName) {
             "1080p" -> Quality.FHD
             "720p" -> Quality.HD
@@ -115,7 +107,6 @@ class CameraController(
         }
         val recorder = Recorder.Builder()
             .setQualitySelector(QualitySelector.from(selectedQuality, FallbackStrategy.lowerQualityOrHigherThan(selectedQuality)))
-            .setMediaSpec(mediaSpec)
             .build()
         val videoUseCase = VideoCapture.withOutput(recorder)
         capture = videoUseCase
