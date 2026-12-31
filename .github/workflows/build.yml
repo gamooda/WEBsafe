@@ -24,12 +24,8 @@ jobs:
       - name: Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
-
       - name: Build Tauri executable
-        working-directory: pc-client
-        run: cargo tauri build --no-bundle
+        run: cargo build --release --manifest-path pc-client/Cargo.toml
 
       - name: Package portable archive
         shell: pwsh
