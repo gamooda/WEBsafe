@@ -138,10 +138,9 @@ fn main() {
             let handle = app.handle().clone();
             let state = app.state::<Shared>().inner().clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(error) = server::start(state.clone()).await {
-                    eprintln!("{error}");
+                if server::start(state.clone()).await.is_ok() {
+                    let _ = handle.emit("websafe-ready", ());
                 }
-                let _ = handle.emit("websafe-ready", ());
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     let _ = storage::cleanup(&state).await;

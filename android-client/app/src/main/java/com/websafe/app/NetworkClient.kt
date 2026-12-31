@@ -63,6 +63,13 @@ class NetworkClient {
         return runCatching { client.newCall(request).execute().use { it.isSuccessful } }.getOrDefault(false)
     }
 
+    fun setQuality(quality: String): Boolean {
+        val payload = JSONObject().put("token", token).put("quality", quality).toString()
+        val request = Request.Builder().url("$baseUrl/api/quality")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        return runCatching { client.newCall(request).execute().use { it.isSuccessful } }.getOrDefault(false)
+    }
+
     fun upload(file: File): Boolean {
         val digest = MessageDigest.getInstance("SHA-256")
         val sha = file.inputStream().use { input ->

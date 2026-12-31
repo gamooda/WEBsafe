@@ -103,6 +103,12 @@ struct RecordingRequest {
 }
 
 #[derive(Deserialize)]
+struct QualityRequest {
+    token: String,
+    quality: String,
+}
+
+#[derive(Deserialize)]
 struct UploadQuery {
     token: String,
     name: String,
@@ -164,6 +170,22 @@ async fn set_recording(State(state): State<Shared>, Json(payload): Json<Recordin
     (StatusCode::OK, Json(serde_json::json!({"saved":true})))
 }
 
+async fn set_quality(State(state): State<Shared>, Json(payload): Json<QualityRequest>) -> (StatusCode, Json<serde_json::Value>) {
+    if payload.token != state.token || !runtime_is_online(&state).await || !["480p", "720p", "1080p"].contains(&payload.quality.as_str()) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error":"Нет авторизованного соединения или недопустимое качество"})));
+    }
+    let mut runtime = state.runtime.lock().await;
+    runtime.quality = payload.quality;
+    (StatusCode::OK, Json(serde_json::json!({"saved":true})))
+}
+
+async fn runtime_is_online(state: &Shared) -> bool {
+    let runtime = state.runtime.lock().await;
+    runtime.paired && runtime.last_seen
+        .map(|seen| seen.elapsed().unwrap_or(Duration::from_secs(60)) <= Duration::from_secs(10))
+        .unwrap_or(false)
+}
+
 async fn upload(State(state): State<Shared>, Query(query): Query<UploadQuery>, body: Bytes) -> (StatusCode, Json<serde_json::Value>) {
     if query.token != state.token {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error":"Неверный токен"})));
@@ -213,6 +235,7 @@ pub async fn start(state: Shared) -> Result<(), String> {
         .route("/api/pair", post(pair))
         .route("/api/heartbeat", post(heartbeat))
         .route("/api/recording", post(set_recording))
+        .route("/api/quality", post(set_quality))
         .route("/api/upload", post(upload))
         .layer(DefaultBodyLimit::max(1024 * 1024 * 1024))
         .with_state(state.clone());

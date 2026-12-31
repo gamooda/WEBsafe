@@ -38,6 +38,7 @@ class CameraController(
     private var qualityName = "480p"
     private var segmentMinutes = 5
     private var generation = 0
+    private var segmentStopTask: Runnable? = null
 
     val isRecording: Boolean
         get() = running
@@ -143,11 +144,15 @@ class CameraController(
             when (event) {
                 is VideoRecordEvent.Start -> {
                     onStatus("Запись выполняется")
-                    handler.postDelayed({
+                    val stopTask = Runnable {
                         if (running && activeRecording != null && currentGeneration == generation) activeRecording?.stop()
-                    }, segmentMinutes * 60_000L)
+                    }
+                    segmentStopTask = stopTask
+                    handler.postDelayed(stopTask, segmentMinutes * 60_000L)
                 }
                 is VideoRecordEvent.Finalize -> {
+                    segmentStopTask?.let { handler.removeCallbacks(it) }
+                    segmentStopTask = null
                     activeRecording = null
                     activeFile = null
                     if (event.hasError()) {

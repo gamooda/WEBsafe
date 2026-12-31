@@ -57,6 +57,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pairPort: EditText
     private lateinit var pairToken: EditText
     private lateinit var scanButton: Button
+    private lateinit var pairButton: Button
+    private val qualityButtons = mutableListOf<Button>()
     private var blackOverlay: View? = null
     private var serverReady = false
     private var wifiReady = false
@@ -120,7 +122,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(pairPort, params(MATCH, dp(48)))
         content.addView(pairToken, params(MATCH, dp(48)))
         val pairButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val pairButton = button("Подключить")
+        pairButton = button("Подключить")
         pairButton.setOnClickListener { connectManually() }
         scanButton = button("Сканировать QR")
         scanButton.setOnClickListener { toggleScanner() }
@@ -138,11 +140,23 @@ class MainActivity : AppCompatActivity() {
         listOf("480p", "720p", "1080p").forEach { value ->
             val item = button(value)
             item.setOnClickListener {
-                quality = value
-                preferences().edit().putString("quality", value).apply()
-                if (::camera.isInitialized) camera.updateSettings(quality, segmentMinutes)
-                updateUi()
+                if (!serverReady || !wifiReady) return@setOnClickListener
+                qualityButtons.forEach { it.isEnabled = false }
+                io.execute {
+                    val saved = network.setQuality(value)
+                    runOnUiThread {
+                        if (saved) {
+                            quality = value
+                            preferences().edit().putString("quality", value).apply()
+                            if (::camera.isInitialized) camera.updateSettings(quality, segmentMinutes)
+                        } else {
+                            statusText.text = "Не удалось изменить качество на ПК"
+                        }
+                        updateUi()
+                    }
+                }
             }
+            qualityButtons.add(item)
             qualityRow.addView(item, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(6) })
         }
         content.addView(qualityRow, params(MATCH, dp(46)))
@@ -445,6 +459,9 @@ class MainActivity : AppCompatActivity() {
     private fun updateUi() {
         if (!::statusText.isInitialized || blackMode) return
         warningText.visibility = if (wifiReady) View.GONE else View.VISIBLE
+        pairButton.isEnabled = wifiReady
+        scanButton.isEnabled = wifiReady
+        qualityButtons.forEach { it.isEnabled = serverReady && wifiReady }
         recordButton.isEnabled = serverReady && wifiReady
         recordButton.text = if (recording) "Остановить запись" else "Начать запись"
         qualityText.text = "Качество: $quality · 30 кадров/с"

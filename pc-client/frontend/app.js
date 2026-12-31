@@ -63,6 +63,7 @@ async function refresh() {
     $("freeSpaceValue").textContent = formatBytes(snapshot.free_bytes);
     $("phoneQuality").textContent = snapshot.phone_quality || "—";
     $("recordButton").disabled = !online || locked;
+    document.querySelectorAll("[data-quality]").forEach(button => button.disabled = !online || locked);
     $("recordButton").classList.toggle("active", snapshot.desired_recording);
     $("recordButton").textContent = snapshot.desired_recording ? "Остановить запись" : "Начать запись";
     $("recordHint").textContent = !paired ? "Подключите телефон, чтобы разблокировать управление." : !online ? "Нет связи с телефоном. Команды временно заблокированы." : snapshot.phone_recording ? "Запись выполняется на телефоне." : "Телефон готов к записи.";
@@ -134,5 +135,6 @@ $("saveSettings").addEventListener("click", async () => {
 $("openRecords").addEventListener("click", () => call("open_records"));
 loadPair();
 refresh();
+setInterval(loadPair, 1000);
 setInterval(refresh, 1500);
 if (listen) listen("websafe-ready", async () => { await loadPair(); refresh(); });
