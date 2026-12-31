@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.websafe.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.gamooda.websafe"

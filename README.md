@@ -92,7 +92,7 @@ cargo tauri build --no-bundle
 
 ### Android-клиент
 
-Требуются JDK 17, Android SDK Platform 35 и Gradle 8.9 или новее.
+Требуются JDK 17, Android SDK Platform 36 и Gradle 8.11.1 или новее.
 
 ```powershell
 cd android-client
