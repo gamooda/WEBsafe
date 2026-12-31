@@ -71,6 +71,7 @@ jobs:
           if [ -z "$sdkmanager_path" ]; then
             exit 1
           fi
+          set +o pipefail
           yes | "$sdkmanager_path" --licenses
           yes | "$sdkmanager_path" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
