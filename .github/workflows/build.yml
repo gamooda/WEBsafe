@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: websafe-main
+  group: websafe-main-v0.1.3
   cancel-in-progress: true
 
 jobs:
