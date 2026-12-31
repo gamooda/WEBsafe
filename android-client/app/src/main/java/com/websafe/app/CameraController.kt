@@ -107,6 +107,9 @@ class CameraController(
         }
         val recorder = Recorder.Builder()
             .setQualitySelector(QualitySelector.from(selectedQuality, FallbackStrategy.lowerQualityOrHigherThan(selectedQuality)))
+            .setTargetAudioEncodingBitRate(128000)
+            .setTargetAudioSampleRate(44100)
+            .setTargetAudioChannelCount(1)
             .build()
         val videoUseCase = VideoCapture.withOutput(recorder)
         capture = videoUseCase
