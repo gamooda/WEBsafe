@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: websafe-main
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   windows:
