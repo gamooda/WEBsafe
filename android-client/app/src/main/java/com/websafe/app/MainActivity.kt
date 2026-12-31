@@ -29,6 +29,8 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import com.google.mlkit.vision.barcode.Barcode
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.io.File
@@ -49,8 +51,16 @@ class MainActivity : AppCompatActivity() {
     private val previewInFlight = AtomicBoolean(false)
     private var lastFreeSpaceLogAt = 0L
     private var lastLoggedFreeBytes = -1L
-    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         if (hasCameraPermissions()) prepareCamera()
+        if (scannerPermissionPending) {
+            scannerPermissionPending = false
+            if (hasCameraPermission()) {
+                startScanner()
+            } else {
+                statusText.text = "Разрешите доступ к камере для сканирования QR"
+            }
+        }
         updateUi()
     }
     private lateinit var root: LinearLayout
@@ -82,8 +92,14 @@ class MainActivity : AppCompatActivity() {
     private var temperature = 0f
     private var freeBytes = 0L
     private var scannerActive = false
+    private var scannerPermissionPending = false
     private var scanProvider: ProcessCameraProvider? = null
-    private val scanner = BarcodeScanning.getClient()
+    private val scanResultPending = AtomicBoolean(false)
+    private val scannerExecutor = Executors.newSingleThreadExecutor()
+    private val scannerOptions = BarcodeScannerOptions.Builder()
+        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+        .build()
+    private val scanner = BarcodeScanning.getClient(scannerOptions)
     private var heartbeatExecutor: ScheduledExecutorService? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,7 +118,7 @@ class MainActivity : AppCompatActivity() {
         val pendingSegments = File(getExternalFilesDir(null), "segments").listFiles()?.filter { it.extension == "mp4" }.orEmpty()
         pendingSegments.forEach { uploadQueue.offer(it) }
         updateUi()
-        addLog("WEBsafe 0.1.2 запущен")
+        addLog("WEBsafe 0.1.3 запущен")
         if (pendingSegments.isNotEmpty()) addLog("В очереди отправки: ${pendingSegments.size} файлов")
     }
 
@@ -120,7 +136,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.rgb(237, 242, 248))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }, params(WRAP, dp(38)))
-        content.addView(text("ДОМАШНЯЯ КАМЕРА · 0.1.2", 10, 130, 150, 170), params(WRAP, dp(22)))
+        content.addView(text("ДОМАШНЯЯ КАМЕРА · 0.1.3", 10, 130, 150, 170), params(WRAP, dp(22)))
         warningText = text("Нет подключения к сети / Wi-Fi", 12, 255, 100, 110).apply {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setBackgroundColor(Color.rgb(91, 31, 39))
@@ -243,8 +259,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
     private fun hasCameraPermissions(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
+        hasCameraPermission() &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun prepareCamera() {
@@ -313,49 +332,98 @@ class MainActivity : AppCompatActivity() {
             stopScanner()
             return
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+        if (!hasCameraPermission()) {
+            scannerPermissionPending = true
             permissions.launch(arrayOf(Manifest.permission.CAMERA))
             return
         }
+        startScanner()
+    }
+
+    private fun startScanner() {
+        if (scannerActive) return
         scannerActive = true
-        scanButton.text = "Остановить сканер"
+        scanResultPending.set(false)
+        scanButton.text = "Запуск сканера…"
+        statusText.text = "Наведите камеру на QR-код WEBsafe"
+        addLog("Запущено сканирование QR-кода")
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
-            runCatching {
-                val provider = future.get()
-                scanProvider = provider
-                val previewUseCase = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
-                val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-                analysis.setAnalyzer(Executors.newSingleThreadExecutor()) { imageProxy ->
-                    val mediaImage = imageProxy.image
-                    if (mediaImage == null || !scannerActive) {
-                        imageProxy.close()
-                    } else {
-                        val input = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                        scanner.process(input)
-                            .addOnSuccessListener { codes ->
-                                val raw = codes.firstOrNull()?.rawValue
-                                if (raw != null && scannerActive) runOnUiThread { handleQr(raw) }
-                            }
-                            .addOnCompleteListener { imageProxy.close() }
+            if (scannerActive) {
+                runCatching {
+                    val provider = future.get()
+                    scanProvider = provider
+                    val previewUseCase = Preview.Builder().build().also {
+                        it.setSurfaceProvider(preview.surfaceProvider)
                     }
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                    analysis.setAnalyzer(scannerExecutor) { imageProxy ->
+                        val mediaImage = imageProxy.image
+                        if (mediaImage == null || !scannerActive) {
+                            imageProxy.close()
+                        } else {
+                            try {
+                                scanner.process(InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees))
+                                    .addOnSuccessListener { codes ->
+                                        val raw = codes.firstOrNull { it.format == Barcode.FORMAT_QR_CODE }?.rawValue
+                                        if (raw != null && scannerActive && scanResultPending.compareAndSet(false, true)) {
+                                            runOnUiThread { handleQr(raw) }
+                                        }
+                                    }
+                                    .addOnFailureListener { error ->
+                                        if (scannerActive) {
+                                            runOnUiThread {
+                                                statusText.text = "Ошибка чтения QR: ${error.message ?: "неизвестная ошибка"}"
+                                            }
+                                        }
+                                    }
+                                    .addOnCompleteListener { imageProxy.close() }
+                            } catch (error: Exception) {
+                                imageProxy.close()
+                                if (scannerActive) {
+                                    runOnUiThread {
+                                        statusText.text = "Ошибка камеры: ${error.message ?: "неизвестная ошибка"}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    provider.unbindAll()
+                    provider.bindToLifecycle(
+                        this,
+                        androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA,
+                        previewUseCase,
+                        analysis
+                    )
+                    scanButton.text = "Остановить сканер"
+                    statusText.text = "Наведите камеру на QR-код WEBsafe"
+                }.onFailure { error ->
+                    statusText.text = error.message ?: "Не удалось запустить сканер"
+                    stopScanner()
                 }
-                provider.unbindAll()
-                provider.bindToLifecycle(this, androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA, previewUseCase, analysis)
-            }.onFailure {
-                statusText.text = it.message ?: "Сканер недоступен"
-                stopScanner()
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
     private fun handleQr(raw: String) {
-        val uri = runCatching { android.net.Uri.parse(raw) }.getOrNull() ?: return
-        if (uri.scheme != "websafe" || uri.host != "pair") return
-        val ip = uri.getQueryParameter("ip") ?: return
-        val port = uri.getQueryParameter("port")?.toIntOrNull() ?: return
-        val accessToken = uri.getQueryParameter("token") ?: return
+        val uri = runCatching { android.net.Uri.parse(raw) }.getOrNull()
+        if (uri == null || !uri.scheme.equals("websafe", true) || !uri.host.equals("pair", true)) {
+            scanResultPending.set(false)
+            statusText.text = "Найден QR-код, но это не код подключения WEBsafe"
+            return
+        }
+        val ip = uri.getQueryParameter("ip")?.trim().orEmpty()
+        val port = uri.getQueryParameter("port")?.toIntOrNull() ?: 0
+        val accessToken = uri.getQueryParameter("token")?.trim().orEmpty()
+        if (ip.isBlank() || port !in 1..65535 || accessToken.isBlank()) {
+            scanResultPending.set(false)
+            statusText.text = "QR-код WEBsafe повреждён или содержит неполные данные"
+            return
+        }
         stopScanner()
+        addLog("QR-код WEBsafe распознан: $ip:$port")
         pairIp.setText(ip)
         pairPort.setText(port.toString())
         pairToken.setText(accessToken)
@@ -364,6 +432,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopScanner() {
         scannerActive = false
+        scanResultPending.set(false)
         scanProvider?.unbindAll()
         scanProvider = null
         if (::scanButton.isInitialized) scanButton.text = "Сканировать QR"
@@ -562,6 +631,7 @@ class MainActivity : AppCompatActivity() {
         previewExecutor.shutdownNow()
         if (::camera.isInitialized) camera.release()
         scanner.close()
+        scannerExecutor.shutdownNow()
         super.onDestroy()
     }
 }
