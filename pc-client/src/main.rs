@@ -29,7 +29,7 @@ struct PairInfo {
 #[tauri::command]
 async fn get_pair_info(state: tauri::State<'_, Shared>) -> Result<PairInfo, String> {
     let port = state.runtime.lock().await.server_port;
-    let payload = format!("WEBsafe://pair?ip={}&port={}&token={}", state.ip, port, state.token);
+    let payload = format!("websafe://pair?ip={}&port={}&token={}", state.ip, port, state.token);
     let qr = QrCode::new(payload.as_bytes()).map_err(|e| e.to_string())?;
     let qr_svg = qr.render::<svg::Color>().min_dimensions(240, 240).build();
     Ok(PairInfo {
