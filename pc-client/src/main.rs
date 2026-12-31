@@ -1,6 +1,8 @@
 mod server;
 mod storage;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use qrcode::render::svg;
 use qrcode::QrCode;
 use serde::Serialize;
@@ -45,6 +47,21 @@ async fn get_snapshot(state: tauri::State<'_, Shared>) -> Result<server::AppSnap
 }
 
 #[tauri::command]
+async fn get_preview(state: tauri::State<'_, Shared>) -> Result<Option<String>, String> {
+    let runtime = state.runtime.lock().await;
+    let Some(jpeg) = runtime.preview_jpeg.as_ref() else {
+        return Ok(None);
+    };
+    let fresh = runtime.preview_updated
+        .map(|time| time.elapsed().unwrap_or(std::time::Duration::from_secs(60)) <= std::time::Duration::from_secs(3))
+        .unwrap_or(false);
+    if !fresh {
+        return Ok(None);
+    }
+    Ok(Some(STANDARD.encode(jpeg)))
+}
+
+#[tauri::command]
 async fn set_quality(quality: String, state: tauri::State<'_, Shared>) -> Result<(), String> {
     if !["480p", "720p", "1080p"].contains(&quality.as_str()) {
         return Err("Недопустимое качество".into());
@@ -68,15 +85,21 @@ async fn set_recording(enabled: bool, state: tauri::State<'_, Shared>) -> Result
 }
 
 #[tauri::command]
-async fn set_settings(segment_minutes: u32, retention_days: u32, max_gb: u32, state: tauri::State<'_, Shared>) -> Result<(), String> {
-    if ![1, 3, 5, 10].contains(&segment_minutes) || retention_days > 3650 || max_gb == 0 || max_gb > 100000 {
+async fn set_settings(segment_minutes: u32, retention_days: u32, max_gb: f64, state: tauri::State<'_, Shared>) -> Result<f64, String> {
+    if ![1, 3, 5, 10].contains(&segment_minutes) || retention_days > 3650 || !max_gb.is_finite() || max_gb < 0.0 {
         return Err("Проверьте значения настроек".into());
     }
-    let mut runtime = state.runtime.lock().await;
-    runtime.segment_minutes = segment_minutes;
-    runtime.retention_days = retention_days;
-    runtime.max_gb = max_gb;
-    Ok(())
+    let maximum = storage::maximum_archive_gb(&state.records_dir)
+        .ok_or_else(|| "Не удалось определить свободное место на диске".to_string())?;
+    let limited = max_gb.min(maximum);
+    {
+        let mut runtime = state.runtime.lock().await;
+        runtime.segment_minutes = segment_minutes;
+        runtime.retention_days = retention_days;
+        runtime.max_gb = limited;
+    }
+    let _ = storage::cleanup(&state).await;
+    Ok(limited)
 }
 
 #[tauri::command]
@@ -86,25 +109,15 @@ async fn open_records(state: tauri::State<'_, Shared>) -> Result<(), String> {
 
 #[tauri::command]
 async fn open_recording(file_name: String, state: tauri::State<'_, Shared>) -> Result<(), String> {
-    let safe_name = std::path::Path::new(&file_name)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| "Некорректное имя файла".to_string())?;
-    let mut found = None;
-    if let Ok(dates) = std::fs::read_dir(&state.records_dir) {
-        for date in dates.flatten() {
-            if let Ok(entries) = std::fs::read_dir(date.path()) {
-                for entry in entries.flatten() {
-                    if entry.file_name().to_string_lossy() == safe_name {
-                        found = Some(entry.path());
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    let path = found.ok_or_else(|| "Файл не найден".to_string())?;
+    let path = storage::recording_path(&state.records_dir, &file_name)?;
     storage::open_path(&path)
+}
+
+#[tauri::command]
+async fn delete_recording(file_name: String, state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let path = storage::recording_path(&state.records_dir, &file_name)?;
+    std::fs::remove_file(&path).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn create_records_dir() -> PathBuf {
@@ -151,11 +164,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_pair_info,
             get_snapshot,
+            get_preview,
             set_quality,
             set_recording,
             set_settings,
             open_records,
-            open_recording
+            open_recording,
+            delete_recording
         ])
         .run(tauri::generate_context!())
         .expect("WEBsafe failed to start");

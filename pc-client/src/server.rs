@@ -5,7 +5,7 @@ use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
+use chrono::Local;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -26,8 +26,10 @@ pub struct RuntimeData {
     pub quality: String,
     pub segment_minutes: u32,
     pub retention_days: u32,
-    pub max_gb: u32,
+    pub max_gb: f64,
     pub server_port: u16,
+    pub preview_jpeg: Option<Vec<u8>>,
+    pub preview_updated: Option<SystemTime>,
 }
 
 impl Default for RuntimeData {
@@ -46,8 +48,10 @@ impl Default for RuntimeData {
             quality: "480p".into(),
             segment_minutes: 5,
             retention_days: 30,
-            max_gb: 100,
+            max_gb: 100.0,
             server_port: 0,
+            preview_jpeg: None,
+            preview_updated: None,
         }
     }
 }
@@ -66,7 +70,9 @@ pub struct AppSnapshot {
     pub quality: String,
     pub segment_minutes: u32,
     pub retention_days: u32,
-    pub max_gb: u32,
+    pub max_gb: f64,
+    pub disk_free_bytes: u64,
+    pub max_archive_gb: Option<f64>,
     pub records: Vec<RecordEntry>,
     pub server_ready: bool,
     pub address: String,
@@ -114,6 +120,11 @@ struct UploadQuery {
     name: String,
     sha256: String,
     size: u64,
+}
+
+#[derive(Deserialize)]
+struct PreviewQuery {
+    token: String,
 }
 
 #[derive(Serialize)]
@@ -186,6 +197,22 @@ async fn runtime_is_online(state: &Shared) -> bool {
         .unwrap_or(false)
 }
 
+async fn preview(State(state): State<Shared>, Query(query): Query<PreviewQuery>, body: Bytes) -> StatusCode {
+    if query.token != state.token || body.len() < 4 || body.len() > 512 * 1024 {
+        return StatusCode::UNAUTHORIZED;
+    }
+    if body[0] != 0xff || body[1] != 0xd8 {
+        return StatusCode::BAD_REQUEST;
+    }
+    let mut runtime = state.runtime.lock().await;
+    if !runtime.paired || !runtime.online {
+        return StatusCode::UNAUTHORIZED;
+    }
+    runtime.preview_jpeg = Some(body.to_vec());
+    runtime.preview_updated = Some(SystemTime::now());
+    StatusCode::OK
+}
+
 async fn upload(State(state): State<Shared>, Query(query): Query<UploadQuery>, body: Bytes) -> (StatusCode, Json<serde_json::Value>) {
     if query.token != state.token {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error":"Неверный токен"})));
@@ -197,12 +224,15 @@ async fn upload(State(state): State<Shared>, Query(query): Query<UploadQuery>, b
     if !digest.eq_ignore_ascii_case(&query.sha256) {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error":"Контрольная сумма не совпадает"})));
     }
+    if !storage::ensure_capacity(&state, body.len() as u64).await {
+        return (StatusCode::INSUFFICIENT_STORAGE, Json(serde_json::json!({"error":"Недостаточно места на диске с учётом системного резерва"})));
+    }
     let safe_name = std::path::Path::new(&query.name)
         .file_name()
         .and_then(|name| name.to_str())
         .filter(|name| name.ends_with(".mp4"))
         .unwrap_or("segment.mp4");
-    let day = Utc::now().format("%Y-%m-%d").to_string();
+    let day = Local::now().format("%Y-%m-%d").to_string();
     let directory = state.records_dir.join(day);
     if let Err(error) = tokio::fs::create_dir_all(&directory).await {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error":error.to_string()})));
@@ -236,6 +266,7 @@ pub async fn start(state: Shared) -> Result<(), String> {
         .route("/api/heartbeat", post(heartbeat))
         .route("/api/recording", post(set_recording))
         .route("/api/quality", post(set_quality))
+        .route("/api/preview", post(preview))
         .route("/api/upload", post(upload))
         .layer(DefaultBodyLimit::max(1024 * 1024 * 1024))
         .with_state(state.clone());
@@ -244,6 +275,7 @@ pub async fn start(state: Shared) -> Result<(), String> {
         runtime.server_port = port;
         runtime.online = false;
     }
+    storage::enforce_limit(&state).await;
     let state_for_monitor = state.clone();
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
@@ -265,7 +297,14 @@ pub async fn start(state: Shared) -> Result<(), String> {
 }
 
 pub async fn snapshot(state: &Shared) -> Result<AppSnapshot, String> {
+    let disk_free_bytes = storage::free_space(&state.records_dir);
     let mut runtime = state.runtime.lock().await;
+    let max_archive_gb = storage::maximum_archive_gb(&state.records_dir);
+    if let Some(maximum) = max_archive_gb {
+        if runtime.max_gb > maximum {
+            runtime.max_gb = maximum;
+        }
+    }
     let online = runtime.last_seen
         .map(|seen| seen.elapsed().unwrap_or(Duration::from_secs(60)) <= Duration::from_secs(10))
         .unwrap_or(false);
@@ -306,6 +345,8 @@ pub async fn snapshot(state: &Shared) -> Result<AppSnapshot, String> {
         segment_minutes: runtime.segment_minutes,
         retention_days: runtime.retention_days,
         max_gb: runtime.max_gb,
+        disk_free_bytes,
+        max_archive_gb,
         records,
         server_ready: port > 0 && state.ip != "127.0.0.1",
         address: state.ip.clone(),

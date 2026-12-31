@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -31,7 +32,11 @@ import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
@@ -40,6 +45,10 @@ class MainActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val io = Executors.newFixedThreadPool(3)
     private val uploadQueue = java.util.concurrent.LinkedBlockingQueue<File>()
+    private val previewExecutor = Executors.newSingleThreadExecutor()
+    private val previewInFlight = AtomicBoolean(false)
+    private var lastFreeSpaceLogAt = 0L
+    private var lastLoggedFreeBytes = -1L
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasCameraPermissions()) prepareCamera()
         updateUi()
@@ -51,6 +60,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var preview: PreviewView
     private lateinit var camera: CameraController
     private lateinit var qualityText: TextView
+    private lateinit var segmentInfoText: TextView
+    private lateinit var logsScroll: ScrollView
+    private lateinit var logsContainer: LinearLayout
     private lateinit var recordButton: Button
     private lateinit var blackButton: Button
     private lateinit var pairIp: EditText
@@ -87,8 +99,11 @@ class MainActivity : AppCompatActivity() {
         requestPermissions()
         startHeartbeat()
         startUploader()
-        File(getExternalFilesDir(null), "segments").listFiles()?.filter { it.extension == "mp4" }?.forEach { uploadQueue.offer(it) }
+        val pendingSegments = File(getExternalFilesDir(null), "segments").listFiles()?.filter { it.extension == "mp4" }.orEmpty()
+        pendingSegments.forEach { uploadQueue.offer(it) }
         updateUi()
+        addLog("WEBsafe 0.1.2 запущен")
+        if (pendingSegments.isNotEmpty()) addLog("В очереди отправки: ${pendingSegments.size} файлов")
     }
 
     private fun buildUi() {
@@ -105,7 +120,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.rgb(237, 242, 248))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }, params(WRAP, dp(38)))
-        content.addView(text("ДОМАШНЯЯ КАМЕРА", 10, 130, 150, 170), params(WRAP, dp(22)))
+        content.addView(text("ДОМАШНЯЯ КАМЕРА · 0.1.2", 10, 130, 150, 170), params(WRAP, dp(22)))
         warningText = text("Нет подключения к сети / Wi-Fi", 12, 255, 100, 110).apply {
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setBackgroundColor(Color.rgb(91, 31, 39))
@@ -166,9 +181,20 @@ class MainActivity : AppCompatActivity() {
         blackButton = button("Чёрный экран")
         blackButton.setOnClickListener { toggleBlackMode() }
         content.addView(blackButton, params(MATCH, dp(48)))
-        val info = text("Запись: MP4 · AAC 128 кбит/с · 44,1 кГц · моно\nСегменты: $segmentMinutes мин · Буфер до отправки", 10, 125, 143, 160)
-        info.setPadding(0, dp(12), 0, 0)
-        content.addView(info)
+        segmentInfoText = text("СЕГМЕНТ: $segmentMinutes МИН · AAC · БУФЕР ДО ОТПРАВКИ", 10, 125, 143, 160)
+        segmentInfoText.setPadding(0, dp(12), 0, dp(10))
+        content.addView(segmentInfoText)
+        content.addView(text("ЖИВЫЕ ЛОГИ", 10, 130, 150, 170), params(WRAP, dp(24)))
+        logsScroll = ScrollView(this).apply {
+            isFillViewport = false
+            setBackgroundColor(Color.rgb(15, 23, 34))
+        }
+        logsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+        }
+        logsScroll.addView(logsContainer)
+        content.addView(logsScroll, params(MATCH, dp(142)))
         mainScroll.addView(content)
         root.addView(mainScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         setContentView(root)
@@ -224,8 +250,23 @@ class MainActivity : AppCompatActivity() {
     private fun prepareCamera() {
         if (!::camera.isInitialized) {
             val directory = File(getExternalFilesDir(null), "segments")
-            camera = CameraController(this, preview, directory, { file -> uploadQueue.offer(file) }, { message ->
-                mainHandler.post { if (!blackMode) statusText.text = message }
+            camera = CameraController(this, preview, directory, { file ->
+                uploadQueue.offer(file)
+                addLog("Сегмент добавлен в очередь: ${file.name}")
+            }, { message ->
+                mainHandler.post {
+                    if (!blackMode) statusText.text = message
+                    if (message.startsWith("Начат сегмент") || message.startsWith("Завершён сегмент") || message.startsWith("Ошибка сегмента")) {
+                        addLog(message)
+                    }
+                }
+            }, { jpeg ->
+                if (serverReady && wifiReady && previewInFlight.compareAndSet(false, true)) {
+                    previewExecutor.execute {
+                        network.sendPreview(jpeg)
+                        previewInFlight.set(false)
+                    }
+                }
             })
         }
         camera.prepare()
@@ -335,13 +376,25 @@ class MainActivity : AppCompatActivity() {
         heartbeatExecutor?.scheduleWithFixedDelay({
             wifiReady = networkAvailable()
             readDeviceStats()
+            val now = SystemClock.elapsedRealtime()
+            if (lastFreeSpaceLogAt == 0L || now - lastFreeSpaceLogAt >= 60_000L ||
+                lastLoggedFreeBytes < 0L || kotlin.math.abs(freeBytes - lastLoggedFreeBytes) >= 256L * 1024L * 1024L) {
+                lastFreeSpaceLogAt = now
+                lastLoggedFreeBytes = freeBytes
+                addLog("Свободно на телефоне: ${formatBytes(freeBytes)}")
+            }
             val command = if (wifiReady && network.baseUrl.isNotBlank() && network.token.isNotBlank()) {
                 network.heartbeat(battery, temperature, freeBytes, quality, recording)
             } else null
             serverReady = command?.ready == true
+            if (::camera.isInitialized) camera.setPreviewStreaming(serverReady && wifiReady)
             if (command != null && command.ready) {
                 quality = command.quality
-                segmentMinutes = command.segmentMinutes.coerceIn(1, 10)
+                val nextSegmentMinutes = command.segmentMinutes.coerceIn(1, 10)
+                if (segmentMinutes != nextSegmentMinutes) {
+                    segmentMinutes = nextSegmentMinutes
+                    addLog("ПК изменил длину сегмента: $segmentMinutes мин")
+                }
                 preferences().edit().putString("quality", quality).putInt("segmentMinutes", segmentMinutes).apply()
                 if (::camera.isInitialized) camera.updateSettings(quality, segmentMinutes)
                 if (command.desiredRecording && !recording) runOnUiThread { startRecordingInternal() }
@@ -375,9 +428,12 @@ class MainActivity : AppCompatActivity() {
             while (!Thread.currentThread().isInterrupted) {
                 val file = runCatching { uploadQueue.poll(2, TimeUnit.SECONDS) }.getOrNull() ?: continue
                 if (file.exists() && networkAvailable() && serverReady) {
+                    addLog("Отправка файла на ПК: ${file.name}")
                     if (network.upload(file)) {
-                        file.delete()
+                        addLog("ПК подтвердил приём: ${file.name}")
+                        if (file.delete()) addLog("Отправленный файл удалён с телефона: ${file.name}")
                     } else {
+                        addLog("Передача не удалась, файл оставлен в очереди: ${file.name}")
                         uploadQueue.offer(file)
                         Thread.sleep(3000)
                     }
@@ -398,7 +454,7 @@ class MainActivity : AppCompatActivity() {
             if (StatFs(base.absolutePath).availableBytes >= 500L * 1024L * 1024L) return
             if (file != cameraActiveFile()) {
                 uploadQueue.remove(file)
-                file.delete()
+                if (file.delete()) addLog("Удалён старейший локальный сегмент из-за нехватки места: ${file.name}")
             }
         }
     }
@@ -425,6 +481,7 @@ class MainActivity : AppCompatActivity() {
         if (!serverReady || !wifiReady || recording || !hasCameraPermissions()) return
         recording = true
         if (::camera.isInitialized) camera.start()
+        addLog("Запись запущена")
         ContextCompat.startForegroundService(this, Intent(this, CameraStatusService::class.java))
         updateUi()
     }
@@ -432,6 +489,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopRecordingInternal() {
         recording = false
         if (::camera.isInitialized) camera.stop()
+        addLog("Остановка записи запрошена")
         stopService(Intent(this, CameraStatusService::class.java))
         updateUi()
     }
@@ -456,6 +514,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun formatBytes(value: Long): String {
+        val gb = value.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) String.format(Locale.getDefault(), "%.1f ГБ", gb) else "${value / (1024 * 1024)} МБ"
+    }
+
+    private fun addLog(message: String) {
+        mainHandler.post {
+            if (!::logsContainer.isInitialized || isFinishing) return@post
+            val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            val line = TextView(this).apply {
+                text = "[$time] $message"
+                textSize = 10f
+                setTextColor(Color.rgb(173, 190, 207))
+                setPadding(0, dp(3), 0, dp(3))
+            }
+            logsContainer.addView(line)
+            while (logsContainer.childCount > 45) logsContainer.removeViewAt(0)
+            logsScroll.post { logsScroll.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
     private fun updateUi() {
         if (!::statusText.isInitialized || blackMode) return
         warningText.visibility = if (wifiReady) View.GONE else View.VISIBLE
@@ -465,6 +544,7 @@ class MainActivity : AppCompatActivity() {
         recordButton.isEnabled = serverReady && wifiReady
         recordButton.text = if (recording) "Остановить запись" else "Начать запись"
         qualityText.text = "Качество: $quality · 30 кадров/с"
+        segmentInfoText.text = "СЕГМЕНТ: $segmentMinutes МИН · AAC · БУФЕР ДО ОТПРАВКИ"
         statusText.text = when {
             !wifiReady -> "Нет подключения к сети / Wi-Fi"
             network.baseUrl.isBlank() -> "Подключите телефон к ПК через QR-код"
@@ -479,6 +559,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         heartbeatExecutor?.shutdownNow()
         io.shutdownNow()
+        previewExecutor.shutdownNow()
         if (::camera.isInitialized) camera.release()
         scanner.close()
         super.onDestroy()

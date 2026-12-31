@@ -11,8 +11,8 @@ android {
         applicationId = "com.gamooda.websafe"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.1"
+        versionCode = 2
+        versionName = "0.1.2"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }

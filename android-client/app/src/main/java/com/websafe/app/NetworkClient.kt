@@ -26,6 +26,13 @@ class NetworkClient {
         .retryOnConnectionFailure(true)
         .build()
 
+    private val previewClient = client.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .writeTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(3, TimeUnit.SECONDS)
+        .build()
+
     @Volatile
     var baseUrl: String = ""
 
@@ -68,6 +75,15 @@ class NetworkClient {
         val request = Request.Builder().url("$baseUrl/api/quality")
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
         return runCatching { client.newCall(request).execute().use { it.isSuccessful } }.getOrDefault(false)
+    }
+
+    fun sendPreview(jpeg: ByteArray): Boolean {
+        if (baseUrl.isBlank() || token.isBlank() || jpeg.isEmpty()) return false
+        val request = Request.Builder()
+            .url("$baseUrl/api/preview?token=$token")
+            .post(jpeg.toRequestBody("image/jpeg".toMediaType()))
+            .build()
+        return runCatching { previewClient.newCall(request).execute().use { it.isSuccessful } }.getOrDefault(false)
     }
 
     fun upload(file: File): Boolean {
